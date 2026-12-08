@@ -1,0 +1,15 @@
+name: Validar Workflows n8n WhatsApp BR
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validar JSONs de workflows, conexões e ausência de segredos
+        run: node scripts/validar-workflows.mjs --check-urls

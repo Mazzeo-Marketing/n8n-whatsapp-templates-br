@@ -1,0 +1,218 @@
+{
+  "name": "01 - Triagem WhatsApp + Anti-Loop + Debounce Redis (Evolution API)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "mazyos-template-01"
+  },
+  "nodes": [
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Webhook Evolution API",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-evolution-entrada",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000002",
+      "name": "Normalizar e Filtrar Anti-Loop",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body ?? $input.first().json;\nconst data = body.data ?? {};\nconst key = data.key ?? {};\nconst remoteJid = String(key.remoteJid ?? '');\nconst fromMe = Boolean(key.fromMe);\nconst isGroup = remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast';\nconst messageId = String(key.id ?? '');\nconst text = data.message?.conversation || data.message?.extendedTextMessage?.text || '';\nconst telefone = remoteJid.replace(/@s\\.whatsapp\\.net$/i, '');\n\nreturn [{\n  json: {\n    valido: !fromMe && !isGroup && Boolean(messageId) && text.trim().length > 0,\n    telefone,\n    remoteJid,\n    messageId,\n    texto: text.trim(),\n    pushName: String(data.pushName ?? 'Cliente'),\n    recebidoEm: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000003",
+      "name": "Mensagem Válida?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [700, 300],
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.valido }}",
+              "value2": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000004",
+      "name": "Checar Idempotência Redis",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [940, 220],
+      "parameters": {
+        "operation": "get",
+        "key": "={{ 'whatsapp:msg:' + $json.messageId }}",
+        "propertyName": "jaProcessado"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000005",
+      "name": "É Evento Inédito?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1180, 220],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.jaProcessado ?? '' }}",
+              "operation": "isEmpty"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000006",
+      "name": "Gravar Chave Idempotência",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [1420, 220],
+      "parameters": {
+        "operation": "set",
+        "key": "={{ 'whatsapp:msg:' + $('Normalizar e Filtrar Anti-Loop').item.json.messageId }}",
+        "value": "1",
+        "expire": true,
+        "ttl": 86400
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000007",
+      "name": "Checar Trava Humana Chatwoot",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [1660, 220],
+      "parameters": {
+        "operation": "get",
+        "key": "={{ 'chatwoot:lock:' + $('Normalizar e Filtrar Anti-Loop').item.json.telefone }}",
+        "propertyName": "travaHumana"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000008",
+      "name": "Bot Liberado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1900, 220],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.travaHumana ?? '' }}",
+              "operation": "isEmpty"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000009",
+      "name": "Acumular no Buffer Debounce",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [2140, 220],
+      "parameters": {
+        "operation": "push",
+        "list": "={{ 'whatsapp:buffer:' + $('Normalizar e Filtrar Anti-Loop').item.json.telefone }}",
+        "messageData": "={{ $('Normalizar e Filtrar Anti-Loop').item.json.texto }}",
+        "tail": true
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000010",
+      "name": "Aguardar Janela 8s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2380, 220],
+      "parameters": {
+        "amount": 8,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000011",
+      "name": "Montar Resposta de Triagem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2620, 220],
+      "parameters": {
+        "jsCode": "const entrada = $('Normalizar e Filtrar Anti-Loop').item.json;\nconst textoLower = entrada.texto.toLowerCase();\nconst querHumano = /(atendente|humano|falar com algu[eé]m|reclama[cç][aã]o|cancelar)/.test(textoLower);\n\nreturn [{\n  json: {\n    telefone: entrada.telefone,\n    pushName: entrada.pushName,\n    texto: entrada.texto,\n    querHumano,\n    resposta: querHumano\n      ? `Certo, ${entrada.pushName}. Já encaminhei sua conversa para nossa equipe humana continuar daqui.`\n      : `Oi, ${entrada.pushName}! Recebi sua mensagem. Você prefere agendar um horário ou tirar uma dúvida sobre valores?`\n  }\n}];"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0001-4000-8000-000000000012",
+      "name": "Enviar Resposta Evolution API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2860, 220],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EVOLUTION_BASE_URL + '/message/sendText/' + $env.EVOLUTION_INSTANCE }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.EVOLUTION_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $json.telefone, text: $json.resposta }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Evolution API": {
+      "main": [[{ "node": "Normalizar e Filtrar Anti-Loop", "type": "main", "index": 0 }]]
+    },
+    "Normalizar e Filtrar Anti-Loop": {
+      "main": [[{ "node": "Mensagem Válida?", "type": "main", "index": 0 }]]
+    },
+    "Mensagem Válida?": {
+      "main": [[{ "node": "Checar Idempotência Redis", "type": "main", "index": 0 }], []]
+    },
+    "Checar Idempotência Redis": {
+      "main": [[{ "node": "É Evento Inédito?", "type": "main", "index": 0 }]]
+    },
+    "É Evento Inédito?": {
+      "main": [[{ "node": "Gravar Chave Idempotência", "type": "main", "index": 0 }], []]
+    },
+    "Gravar Chave Idempotência": {
+      "main": [[{ "node": "Checar Trava Humana Chatwoot", "type": "main", "index": 0 }]]
+    },
+    "Checar Trava Humana Chatwoot": {
+      "main": [[{ "node": "Bot Liberado?", "type": "main", "index": 0 }]]
+    },
+    "Bot Liberado?": {
+      "main": [[{ "node": "Acumular no Buffer Debounce", "type": "main", "index": 0 }], []]
+    },
+    "Acumular no Buffer Debounce": {
+      "main": [[{ "node": "Aguardar Janela 8s", "type": "main", "index": 0 }]]
+    },
+    "Aguardar Janela 8s": {
+      "main": [[{ "node": "Montar Resposta de Triagem", "type": "main", "index": 0 }]]
+    },
+    "Montar Resposta de Triagem": {
+      "main": [[{ "node": "Enviar Resposta Evolution API", "type": "main", "index": 0 }]]
+    }
+  }
+}

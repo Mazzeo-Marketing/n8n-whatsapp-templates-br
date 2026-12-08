@@ -1,0 +1,132 @@
+{
+  "name": "05 - Agendamento de Clínica (Cal.com) + Lembrete D-1 no WhatsApp",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "mazyos-template-05"
+  },
+  "nodes": [
+    {
+      "id": "a1b2c3d4-0005-4000-8000-000000000001",
+      "name": "Webhook Agendamento Cal.com",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 180],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "calcom-agendamento-clinica",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1b2c3d4-0005-4000-8000-000000000002",
+      "name": "Formatar Horário Brasília",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 180],
+      "parameters": {
+        "jsCode": "const payload = $input.first().json.body?.payload ?? $input.first().json.body ?? {};\nconst inicio = new Date(payload.startTime ?? Date.now());\nconst dataBr = new Intl.DateTimeFormat('pt-BR', {\n  timeZone: 'America/Sao_Paulo',\n  day: '2-digit',\n  month: '2-digit',\n  year: 'numeric',\n  hour: '2-digit',\n  minute: '2-digit'\n}).format(inicio);\nconst attendee = payload.attendees?.[0] ?? {};\nconst telefone = String(payload.responses?.whatsapp?.value ?? '').replace(/\\D/g, '');\n\nreturn [{\n  json: {\n    nome: String(attendee.name ?? 'Paciente'),\n    telefone,\n    dataBr,\n    titulo: String(payload.title ?? 'Avaliação')\n  }\n}];"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0005-4000-8000-000000000003",
+      "name": "Enviar Confirmação Imediata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [740, 180],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EVOLUTION_BASE_URL + '/message/sendText/' + $env.EVOLUTION_INSTANCE }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{ $env.EVOLUTION_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $json.telefone, text: 'Oi, ' + $json.nome + '! Sua consulta (' + $json.titulo + ') ficou confirmada para ' + $json.dataBr + ' (horário de Brasília). Se precisar reagendar, avise por aqui.' }) }}"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0005-4000-8000-000000000004",
+      "name": "Agenda Diária 18h (Lembretes D-1)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 420],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 18 * * 1-6"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Listar Consultas de Amanhã",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 420],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.CALCOM_API_URL + '/bookings' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.CALCOM_API_KEY }}" },
+            { "name": "cal-api-version", "value": "2024-08-13" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "status", "value": "upcoming" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0005-4000-8000-000000000006",
+      "name": "Enviar Template UTILITY Meta Cloud API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 420],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v23.0/' + $env.WHATSAPP_CLOUD_PHONE_NUMBER_ID + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.WHATSAPP_CLOUD_ACCESS_TOKEN }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.telefone, type: 'template', template: { name: 'lembrete_consulta_d1', language: { code: 'pt_BR' }, components: [{ type: 'body', parameters: [{ type: 'text', text: $json.nome }, { type: 'text', text: $json.horario }] }] } }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Agendamento Cal.com": {
+      "main": [[{ "node": "Formatar Horário Brasília", "type": "main", "index": 0 }]]
+    },
+    "Formatar Horário Brasília": {
+      "main": [[{ "node": "Enviar Confirmação Imediata", "type": "main", "index": 0 }]]
+    },
+    "Agenda Diária 18h (Lembretes D-1)": {
+      "main": [[{ "node": "Listar Consultas de Amanhã", "type": "main", "index": 0 }]]
+    },
+    "Listar Consultas de Amanhã": {
+      "main": [[{ "node": "Enviar Template UTILITY Meta Cloud API", "type": "main", "index": 0 }]]
+    }
+  }
+}

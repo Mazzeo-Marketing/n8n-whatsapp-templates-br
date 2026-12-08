@@ -1,0 +1,132 @@
+{
+  "name": "03 - Transbordo Humano para Chatwoot com Trava Redis",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "mazyos-template-03"
+  },
+  "nodes": [
+    {
+      "id": "a1b2c3d4-0003-4000-8000-000000000001",
+      "name": "Webhook Solicitar Transbordo",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "chatwoot-transbordo-humano",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1b2c3d4-0003-4000-8000-000000000002",
+      "name": "Ativar Trava Bot no Redis (4h)",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [460, 300],
+      "parameters": {
+        "operation": "set",
+        "key": "={{ 'chatwoot:lock:' + $json.body.telefone }}",
+        "value": "humano",
+        "expire": true,
+        "ttl": 14400
+      }
+    },
+    {
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Buscar Contato no Chatwoot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.CHATWOOT_BASE_URL + '/api/v1/accounts/' + $env.CHATWOOT_ACCOUNT_ID + '/contacts/search' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "api_access_token", "value": "={{ $env.CHATWOOT_API_TOKEN }}" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "q", "value": "={{ $('Webhook Solicitar Transbordo').item.json.body.telefone }}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0003-4000-8000-000000000004",
+      "name": "Criar Nota Privada de Contexto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CHATWOOT_BASE_URL + '/api/v1/accounts/' + $env.CHATWOOT_ACCOUNT_ID + '/conversations/' + $('Webhook Solicitar Transbordo').item.json.body.conversationId + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "api_access_token", "value": "={{ $env.CHATWOOT_API_TOKEN }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: 'Transbordo automático ativado (bot pausado por 4h). Motivo: ' + ($('Webhook Solicitar Transbordo').item.json.body.motivo || 'Solicitação do cliente') + '\\nResumo: ' + ($('Webhook Solicitar Transbordo').item.json.body.resumo || 'Sem resumo'), message_type: 'outgoing', private: true }) }}"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0003-4000-8000-000000000005",
+      "name": "Aplicar Etiqueta Transbordo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1220, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CHATWOOT_BASE_URL + '/api/v1/accounts/' + $env.CHATWOOT_ACCOUNT_ID + '/conversations/' + $('Webhook Solicitar Transbordo').item.json.body.conversationId + '/labels' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "api_access_token", "value": "={{ $env.CHATWOOT_API_TOKEN }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ labels: ['transbordo-humano', 'bot-pausado'] }) }}"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0003-4000-8000-000000000006",
+      "name": "Responder Webhook Transbordo",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1460, 300],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, botPausadoSegundos: 14400 }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Solicitar Transbordo": {
+      "main": [[{ "node": "Ativar Trava Bot no Redis (4h)", "type": "main", "index": 0 }]]
+    },
+    "Ativar Trava Bot no Redis (4h)": {
+      "main": [[{ "node": "Buscar Contato no Chatwoot", "type": "main", "index": 0 }]]
+    },
+    "Buscar Contato no Chatwoot": {
+      "main": [[{ "node": "Criar Nota Privada de Contexto", "type": "main", "index": 0 }]]
+    },
+    "Criar Nota Privada de Contexto": {
+      "main": [[{ "node": "Aplicar Etiqueta Transbordo", "type": "main", "index": 0 }]]
+    },
+    "Aplicar Etiqueta Transbordo": {
+      "main": [[{ "node": "Responder Webhook Transbordo", "type": "main", "index": 0 }]]
+    }
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "name": "04 - Cobrança Pix Asaas + Confirmação por Webhook no WhatsApp",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "mazyos-template-04"
+  },
+  "nodes": [
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000001",
+      "name": "Webhook Gerar Pix",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 180],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "asaas-gerar-pix-whatsapp",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000002",
+      "name": "Criar Cliente no Asaas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 180],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ASAAS_BASE_URL + '/customers' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "access_token", "value": "={{ $env.ASAAS_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $json.body.nome, cpfCnpj: $json.body.cpfCnpj, mobilePhone: $json.body.telefone }) }}"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000003",
+      "name": "Criar Cobrança Pix Asaas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [740, 180],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ASAAS_BASE_URL + '/payments' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "access_token", "value": "={{ $env.ASAAS_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ customer: $json.id, billingType: 'PIX', value: Number($('Webhook Gerar Pix').item.json.body.valorReais), dueDate: $('Webhook Gerar Pix').item.json.body.vencimento, description: $('Webhook Gerar Pix').item.json.body.descricao, externalReference: $('Webhook Gerar Pix').item.json.body.telefone }) }}"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Buscar Copia e Cola Pix",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1000, 180],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.ASAAS_BASE_URL + '/payments/' + $json.id + '/pixQrCode' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "access_token", "value": "={{ $env.ASAAS_API_KEY }}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000005",
+      "name": "Enviar Pix no WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1260, 180],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EVOLUTION_BASE_URL + '/message/sendText/' + $env.EVOLUTION_INSTANCE }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{ $env.EVOLUTION_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Webhook Gerar Pix').item.json.body.telefone, text: 'Aqui está o seu Pix copia e cola:\\n\\n' + $json.payload + '\\n\\nAssim que o pagamento cair, eu confirmo por aqui na hora.' }) }}"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000006",
+      "name": "Webhook Confirmação Asaas",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 440],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "asaas-webhook-confirmacao",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000007",
+      "name": "Validar Token e Evento Pago",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 440],
+      "parameters": {
+        "jsCode": "const headers = $input.first().json.headers ?? {};\nconst body = $input.first().json.body ?? {};\nconst tokenRecebido = String(headers['asaas-access-token'] ?? '');\nconst tokenEsperado = String($env.ASAAS_WEBHOOK_TOKEN ?? '');\nconst evento = String(body.event ?? '');\nconst pago = evento === 'PAYMENT_RECEIVED' || evento === 'PAYMENT_CONFIRMED';\n\nreturn [{\n  json: {\n    autorizadoEPago: Boolean(tokenEsperado) && tokenRecebido === tokenEsperado && pago,\n    eventId: String(body.id ?? body.payment?.id ?? ''),\n    telefone: String(body.payment?.externalReference ?? ''),\n    valor: Number(body.payment?.value ?? 0)\n  }\n}];"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000008",
+      "name": "Token Válido e Pago?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [740, 440],
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            { "value1": "={{ $json.autorizadoEPago }}", "value2": true }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4000-8000-000000000009",
+      "name": "Enviar Recibo no WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1000, 440],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EVOLUTION_BASE_URL + '/message/sendText/' + $env.EVOLUTION_INSTANCE }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{ $env.EVOLUTION_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $json.telefone, text: 'Pagamento confirmado! Recebemos o seu Pix de R$ ' + $json.valor.toFixed(2).replace('.', ',') + '. Qualquer dúvida, é só chamar por aqui.' }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Gerar Pix": {
+      "main": [[{ "node": "Criar Cliente no Asaas", "type": "main", "index": 0 }]]
+    },
+    "Criar Cliente no Asaas": {
+      "main": [[{ "node": "Criar Cobrança Pix Asaas", "type": "main", "index": 0 }]]
+    },
+    "Criar Cobrança Pix Asaas": {
+      "main": [[{ "node": "Buscar Copia e Cola Pix", "type": "main", "index": 0 }]]
+    },
+    "Buscar Copia e Cola Pix": {
+      "main": [[{ "node": "Enviar Pix no WhatsApp", "type": "main", "index": 0 }]]
+    },
+    "Webhook Confirmação Asaas": {
+      "main": [[{ "node": "Validar Token e Evento Pago", "type": "main", "index": 0 }]]
+    },
+    "Validar Token e Evento Pago": {
+      "main": [[{ "node": "Token Válido e Pago?", "type": "main", "index": 0 }]]
+    },
+    "Token Válido e Pago?": {
+      "main": [[{ "node": "Enviar Recibo no WhatsApp", "type": "main", "index": 0 }], []]
+    }
+  }
+}

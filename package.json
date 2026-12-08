@@ -1,0 +1,11 @@
+{
+  "name": "n8n-whatsapp-templates-br",
+  "version": "1.0.0",
+  "description": "Workflows JSON validados de n8n para WhatsApp no Brasil: debounce Redis, Groq Whisper, Pix Asaas, agendamento e Chatwoot.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "validar": "node scripts/validar-workflows.mjs",
+    "validar:links": "node scripts/validar-workflows.mjs --check-urls"
+  }
+}
