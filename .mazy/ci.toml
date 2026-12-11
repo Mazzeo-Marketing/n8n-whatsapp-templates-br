@@ -1,0 +1,8 @@
+# CI no pool próprio (mazy-ci). Formato: mazzeo-toolkit/infra-oci/docs/MAZY_CI.md
+
+[[job]]
+name = "validar"
+ram_mb = 1024
+cpus = 1
+timeout_min = 10
+run = "node scripts/validar-workflows.mjs --check-urls"
